@@ -34,6 +34,8 @@ REQUIRED_RAW_COLUMNS = [
     "incident_zip",
     "city",
     "borough",
+    "community_board",
+    "bbl",
     "status",
     "open_data_channel_type",
     "latitude",
@@ -105,7 +107,7 @@ def ensure_not_same_file(output_path, protected_source_path, label):
 
 
 def load_raw_requests(csv_path=DEFAULT_RAW_CSV):
-    """Read raw NYC 311 CSV while preserving string IDs, leading-zero ZIPs, and NA tokens."""
+    """Read raw NYC 311 CSV preserving string IDs, leading-zero ZIPs, 10-digit BBLs, and NA tokens."""
     checked = validate_file_path(csv_path, ".csv", must_exist=True)
     dtype_map = {
         "unique_key": "string",
@@ -119,8 +121,12 @@ def load_raw_requests(csv_path=DEFAULT_RAW_CSV):
         "incident_zip": "string",
         "city": "string",
         "borough": "string",
+        "community_board": "string",
+        "bbl": "string",
         "status": "string",
         "open_data_channel_type": "string",
+        "latitude": "string",
+        "longitude": "string",
     }
     try:
         raw_df = pd.read_csv(
@@ -144,6 +150,37 @@ def load_raw_requests(csv_path=DEFAULT_RAW_CSV):
     if len(raw_df) == 0:
         raise ValueError(f"Raw 311 CSV '{checked}' contains zero rows.")
     return raw_df
+
+
+def load_raw_preview_rows(csv_path=DEFAULT_RAW_CSV, max_rows=12):
+    """Extract representative messy raw rows (without NA coercion) for the /pipeline audit view."""
+    checked = validate_file_path(csv_path, ".csv", must_exist=True)
+    raw_plain = pd.read_csv(checked, dtype="string", keep_default_na=False, low_memory=False)
+
+    c_open = pd.to_datetime(raw_plain["created_date"].replace("", pd.NA), errors="coerce")
+    c_close = pd.to_datetime(raw_plain["closed_date"].replace("", pd.NA), errors="coerce")
+    inv_mask = c_open.notna() & c_close.notna() & (c_close < c_open)
+    conflict_mask = (raw_plain["status"].str.strip().str.casefold() != "closed") & (raw_plain["closed_date"].str.strip() != "")
+    na_token_mask = raw_plain["descriptor"].str.strip() == "N/A"
+    unspec_cb_mask = raw_plain["community_board"].str.contains("Unspecified", case=False, na=False)
+    bad_zip_mask = (raw_plain["incident_zip"].str.strip() != "") & (
+        (raw_plain["incident_zip"].str.strip() < "10000") | (raw_plain["incident_zip"].str.strip() > "11697")
+    )
+    open_mask = raw_plain["closed_date"].str.strip() == ""
+
+    sample_frames = [
+        raw_plain.loc[inv_mask].head(2),
+        raw_plain.loc[conflict_mask].head(2),
+        raw_plain.loc[na_token_mask].head(2),
+        raw_plain.loc[unspec_cb_mask].head(2),
+        raw_plain.loc[bad_zip_mask].head(2),
+        raw_plain.loc[open_mask].head(2),
+    ]
+    combined = pd.concat(sample_frames, ignore_index=True).drop_duplicates(subset=["unique_key"])
+    if len(combined) < max_rows:
+        extra = raw_plain.head(max_rows)
+        combined = pd.concat([combined, extra], ignore_index=True).drop_duplicates(subset=["unique_key"])
+    return combined.head(max_rows)
 
 
 def load_borough_population(csv_path=DEFAULT_POP_CSV):
@@ -176,7 +213,7 @@ def load_borough_population(csv_path=DEFAULT_POP_CSV):
     return cleaned
 
 
-def fetch_nyc311_slice(output_csv_path, start_iso, end_iso, limit=30000):
+def fetch_nyc311_slice(output_csv_path, start_iso, end_iso, limit=50000):
     """Download a date-bounded NYC 311 CSV slice from the NYC Open Data Socrata endpoint."""
     checked_out = validate_file_path(output_csv_path, ".csv", must_exist=False)
     if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0 or limit > 100000:
@@ -199,7 +236,7 @@ def fetch_nyc311_slice(output_csv_path, start_iso, end_iso, limit=30000):
         response = requests.get(
             url,
             headers={"User-Agent": "COE203-NYC311-SLA-Analyzer/1.0"},
-            timeout=60,
+            timeout=90,
         )
         response.raise_for_status()
     except requests.exceptions.RequestException as error:

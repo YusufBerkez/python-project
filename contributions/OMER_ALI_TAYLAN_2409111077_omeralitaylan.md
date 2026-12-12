@@ -2,7 +2,7 @@
 
 - **Student ID:** 2409111077
 - **GitHub:** omeralitaylan
-- **Role:** Raw NYC 311 & Census datasets, boundary CSV loader, and raw data inspection
+- **Role:** Raw 50k NYC 311 & Census datasets, boundary CSV loader, and vectorized raw data inspection
 - **Branch:** `feature/data-loading-inspection`
 
 ## Files I Wrote
@@ -13,6 +13,6 @@
 - `src/data_inspection.py`
 
 ## Summary of Work
-- Extracted the 30,000-row chronological NYC Open Data 311 dataset (`erm2-nwe9`) and prepared the 2020 US Census 5-borough population lookup table (`nyc_borough_population.csv`).
-- Built `load_raw_requests` in `src/data_loading.py` with explicit `"string"` boundary dtypes (preserving `unique_key` and leading-zero `incident_zip` values), custom `na_values` token parsing (`N/A`, `NULL`, dash markers), protected system path validation, and an optional Socrata API slice downloader.
-- Built `inspect_raw_dataset` in `src/data_inspection.py` to scan and quantify missing closure dates (`3,650`), inverted timestamps (`26`), status-vs-closure contradictions (`499`), casefold category splits (`59` groups across `complaint_type`, `descriptor`, and `location_type`), missing/out-of-NYC postal codes, and `>240h` backlog durations.
+- Extracted the 50,000-row, 17-column chronological NYC Open Data 311 dataset (`erm2-nwe9`) and prepared the 2020 US Census 5-borough population lookup table (`nyc_borough_population.csv`).
+- Built `load_raw_requests` and `load_raw_preview_rows` in `src/data_loading.py` with explicit `"string"` boundary dtypes (`unique_key`, `incident_zip`, `bbl`), `na_values` placeholder parsing, protected system path guards, and Socrata API slice fetching.
+- Built `inspect_raw_dataset` in `src/data_inspection.py` using vectorized Pandas operations to quantify missing closure dates (`5,527`), inverted timestamps (`29`), active-status closure contradictions (`730`), case-split categories (`61` groups), unparseable community boards (`674`), missing BBLs (`4,350`), postal/coordinate defects, and `>240h` backlog cases.

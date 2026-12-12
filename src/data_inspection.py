@@ -1,4 +1,4 @@
-"""Programmatic inspection of raw NYC 311 records prior to cleaning."""
+"""Vectorized Pandas inspection of raw NYC 311 records prior to cleaning."""
 
 import pandas as pd
 
@@ -14,7 +14,7 @@ def count_casefold_reduction(series):
 
 
 def inspect_raw_dataset(raw_df):
-    """Scan a raw NYC 311 DataFrame and quantify every data quality anomaly."""
+    """Scan a raw 17-column NYC 311 DataFrame using vectorized Pandas checks."""
     total_rows = int(len(raw_df))
     col_count = int(len(raw_df.columns))
 
@@ -63,9 +63,26 @@ def inspect_raw_dataset(raw_df):
     out_of_nyc_zip = int(((valid_zip5 < "10000") | (valid_zip5 > "11697")).sum())
     leading_zero_zip = int(valid_zip5.str.startswith("0").sum())
 
+    cb_series = raw_df["community_board"].fillna("").str.strip()
+    cb_parts = cb_series.str.extract(r"^(\d{2})\s+([A-Za-z ]+)$")
+    unparseable_community_board = int(cb_parts[0].isna().sum())
+    park_jia_community_board = int((pd.to_numeric(cb_parts[0], errors="coerce") >= 26).sum())
+
+    bbl_series = raw_df["bbl"]
+    missing_bbl = int(bbl_series.isna().sum())
+    bbl_clean = bbl_series.dropna().str.strip().str.replace(r"\.0$", "", regex=True)
+    invalid_bbl = int((~bbl_clean.str.fullmatch(r"[1-5]\d{9}")).sum())
+
     lat_num = pd.to_numeric(raw_df["latitude"], errors="coerce")
     lon_num = pd.to_numeric(raw_df["longitude"], errors="coerce")
     missing_coordinates = int((lat_num.isna() | lon_num.isna()).sum())
+    out_of_bounds_coords = int(
+        (
+            lat_num.notna()
+            & lon_num.notna()
+            & ((lat_num < 40.47) | (lat_num > 40.92) | (lon_num < -74.26) | (lon_num > -73.70))
+        ).sum()
+    )
 
     comp_raw, comp_norm, comp_collapsed = count_casefold_reduction(raw_df["complaint_type"])
     desc_raw, desc_norm, desc_collapsed = count_casefold_reduction(raw_df["descriptor"])
@@ -93,7 +110,12 @@ def inspect_raw_dataset(raw_df):
         "malformed_zip_rows": malformed_zip,
         "out_of_nyc_zip_rows": out_of_nyc_zip,
         "leading_zero_zip_rows": leading_zero_zip,
+        "unparseable_community_board_rows": unparseable_community_board,
+        "park_jia_community_board_rows": park_jia_community_board,
+        "missing_bbl_rows": missing_bbl,
+        "invalid_bbl_rows": invalid_bbl,
         "missing_coordinates_rows": missing_coordinates,
+        "out_of_bounds_coordinates_rows": out_of_bounds_coords,
         "complaint_raw_unique": comp_raw,
         "complaint_norm_unique": comp_norm,
         "complaint_collapsed_variants": comp_collapsed,
@@ -110,27 +132,28 @@ def inspect_raw_dataset(raw_df):
 def format_inspection_summary(report):
     """Format the inspection dictionary into a concise console report."""
     lines = [
-        f"Raw Dataset Inspection ({report['raw_rows']} rows, {report['column_count']} columns)",
-        f"  Exact duplicate rows               : {report['exact_duplicate_rows']}",
-        f"  Missing unique_key                 : {report['missing_unique_key']}",
-        f"  Conflicting duplicate unique_key   : {report['duplicate_key_rows']}",
-        f"  Missing closed_date (open tickets) : {report['missing_closed_date']}",
-        f"  Unparseable created / closed dates : {report['unparseable_created_date']} / {report['unparseable_closed_date']}",
-        f"  Inverted timestamps (closed<open)  : {report['inverted_timestamps']}",
-        f"  Status vs closed_date conflicts    : {report['status_date_conflicts']}",
-        f"  Zero-second instant closes (0.0h)  : {report['zero_second_closes']}",
-        f"  Unspecified or blank borough       : {report['unspecified_borough_rows']}",
-        f"  Missing / out-of-NYC ZIP codes     : {report['missing_zip_rows']} / {report['out_of_nyc_zip_rows']}",
-        f"  Missing descriptor / location_type : {report['missing_descriptor_rows']} / {report['missing_location_type_rows']}",
-        f"  Unknown channel / missing lat-lon  : {report['unknown_channel_rows']} / {report['missing_coordinates_rows']}",
+        f"Raw Dataset Inspection ({report['raw_rows']:,} rows, {report['column_count']} columns)",
+        f"  Exact duplicate rows                : {report['exact_duplicate_rows']:,}",
+        f"  Missing / conflicting unique_key    : {report['missing_unique_key']:,} / {report['duplicate_key_rows']:,}",
+        f"  Missing closed_date (open tickets)  : {report['missing_closed_date']:,}",
+        f"  Unparseable created / closed dates  : {report['unparseable_created_date']:,} / {report['unparseable_closed_date']:,}",
+        f"  Inverted timestamps (closed<open)   : {report['inverted_timestamps']:,}",
+        f"  Status vs closed_date conflicts     : {report['status_date_conflicts']:,}",
+        f"  Zero-second instant closes (0.0h)   : {report['zero_second_closes']:,}",
+        f"  Unspecified borough / unknown chan. : {report['unspecified_borough_rows']:,} / {report['unknown_channel_rows']:,}",
+        f"  Missing / out-of-NYC ZIP codes      : {report['missing_zip_rows']:,} / {report['out_of_nyc_zip_rows']:,}",
+        f"  Unparseable / park community_board  : {report['unparseable_community_board_rows']:,} / {report['park_jia_community_board_rows']:,}",
+        f"  Missing / non-10-digit BBL parcel   : {report['missing_bbl_rows']:,} / {report['invalid_bbl_rows']:,}",
+        f"  Missing / out-of-box lat-lon coords : {report['missing_coordinates_rows']:,} / {report['out_of_bounds_coordinates_rows']:,}",
+        f"  Missing descriptor / location / city: {report['missing_descriptor_rows']:,} / {report['missing_location_type_rows']:,} / {report['missing_city_rows']:,}",
         (
-            "  Casefold collapsed categories      : "
+            "  Casefold collapsed categories       : "
             f"complaint_type -{report['complaint_collapsed_variants']} "
             f"({report['complaint_raw_unique']}->{report['complaint_norm_unique']}), "
             f"descriptor -{report['descriptor_collapsed_variants']} "
             f"({report['descriptor_raw_unique']}->{report['descriptor_norm_unique']}), "
             f"location_type -{report['location_collapsed_variants']}"
         ),
-        f"  Long-tail durations (>240 hours)   : {report['extreme_over_240h_rows']}",
+        f"  Long-tail durations (>240 hours)    : {report['extreme_over_240h_rows']:,}",
     ]
     return "\n".join(lines)
